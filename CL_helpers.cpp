@@ -2,7 +2,7 @@
 #include <sstream>
 #include "CL_helpers.h"
 
-opencl::opencl()
+opencl::opencl(int _dev)
 {
   cl::Platform _platform;
   std::vector<cl::Platform> platforms;
@@ -34,7 +34,11 @@ opencl::opencl()
       continue;
     }
     std::cout << "\t\tfound " << devices.size() << " devices\n";
-    dev = devices[devices.size()-1];
+    if(_dev==-1 || _dev >= devices.size())
+      dev = devices[devices.size()-1];
+    else
+      dev = devices[_dev];
+    
     for(const auto& d : devices)
     {
       std::string kernels = d.getInfo<CL_DEVICE_BUILT_IN_KERNELS>();

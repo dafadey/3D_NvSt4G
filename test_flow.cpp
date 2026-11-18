@@ -13,7 +13,7 @@
 #define SQR(X) (X*X)
 
 int main(int argc, char** argv) {
-  fadey_init(13,13,4);
+  fadey_init(13,13,5);
   
   real T0 = 3.3;
   real R = 0.0003;
@@ -22,7 +22,9 @@ int main(int argc, char** argv) {
     
   int step_count = 13;
   
-  typedef std::vector<std::array<real,3>> trajectory_type;
+  
+  typedef std::array<real,3> trajectory_point;
+  typedef std::vector<trajectory_point> trajectory_type;
   
   if(argc > 1)
     step_count = atoi(argv[1]);
@@ -116,7 +118,7 @@ int main(int argc, char** argv) {
 
   h.set_data();
   
-  std::cout << "for now theoretical memory consumption is " << ((h.nx*h.ny*h.nz*sizeof(real)*7) >> 20) << " Mb\n";
+  std::cout << "for now theoretical memory consumption is " << ((h.nx*h.ny*h.nz*sizeof(real)*7) >> 20) << " Mb for main data plus " << (((h.nx*h.ny*h.nz+h.np*3+nvst::get_nbl(h.nx + 1) * nvst::get_nbl(h.ny + 1) * nvst::get_nbl(h.nz + 1))*sizeof(real)) >> 20) << "Mb for src, particles and partial sum\n";
   
   //std::cout << "enter to proocced to kernel run\n";
   //std::cin >> a;
@@ -125,6 +127,25 @@ int main(int argc, char** argv) {
   std::vector<real> jx_2D_xy_slice((h.nx+1)*h.ny);
   std::vector<real> jy_2D_xy_slice(h.nx*(h.ny+1));
   std::vector<real> jz_2D_xy_slice(h.nx*h.ny);
+  
+  int bnx = nvst::get_nbl(h.nx);
+  int bny = nvst::get_nbl(h.ny);
+  int bnz = nvst::get_nbl(h.nz);
+
+  int window[6]{0, h.nx, h.ny/4, h.ny*3/4-1, 0, h.nz-1};
+
+  std::vector<real> partial_count(bnx*bny*bnz, 0);
+  for(int k=0;k<h.nz;k++) {
+    for(int j=0;j<h.ny;j++) {
+      for(int i=0;i<h.nx+1;i++) {
+        if(i < window[0] || i > window[1] || j < window[2] || j > window[3] || k < window[4] || k > window[5])
+          continue;
+        partial_count[(i >> BS_EXP) + bnx * (j >> BS_EXP) + (k >> BS_EXP) * bnx * bny] ++;
+      }  
+    }  
+  }  
+
+  std::vector<real> partial_xy_slice(bnx*bny);  
   
   timer t("");
   std::cout << "running CPU kernel\n";
@@ -157,10 +178,12 @@ int main(int argc, char** argv) {
       for(int i=0;i<h.nx;i++)
         jz_2D_xy_slice[i+j*h.nx] = h.host_jz[i+j*h.nx+(h.nz>>1)*h.nx*h.ny];
     }
+    
     fadey_draw(n_2D_xy_slice.data(), h.nx, h.ny, 0);
     fadey_draw(jx_2D_xy_slice.data(), h.nx+1, h.ny, 1);
     fadey_draw(jy_2D_xy_slice.data(), h.nx, h.ny+1, 2);
     fadey_draw(jz_2D_xy_slice.data(), h.nx, h.ny, 3);
+    
     //char a;
     //std::cin >> a;
   
@@ -195,6 +218,14 @@ int main(int argc, char** argv) {
       std::cout << "failed to run j kernel\n";
     if(!h.advance_particles(dt))
       std::cout << "failed to run particles kernel\n";
+
+    if(!h.calc_partial_sum(h.nx+1, h.ny, h.nz, window[0], window[1], window[2], window[3], window[4], window[5], h.jx))
+      std::cout << "failed to run partial sum kernel\n";
+    
+    h.get_partial_sum();
+    
+    for(int i=0;i<bny*bnx*bnz;i++)
+      h.host_partial_sum[i] /= (real) partial_count[i];
     
     if(c%16==0) {
       h.get_particles();
@@ -225,6 +256,14 @@ int main(int argc, char** argv) {
     fadey_draw(jx_2D_xy_slice.data(), h.nx+1, h.ny, 1);
     fadey_draw(jy_2D_xy_slice.data(), h.nx, h.ny+1, 2);
     fadey_draw(jz_2D_xy_slice.data(), h.nx, h.ny, 3);
+
+    for(int j=0;j<bny;j++){
+      for(int i=0;i<bnx;i++)
+        partial_xy_slice[i+j*bnx] = h.host_partial_sum[i+j*bnx+(bnz>>1)*bnx*bny];
+    }
+
+    fadey_draw(partial_xy_slice.data(), bnx, bny, 4);
+
 #endif
   }
   std::cout << '\n';
@@ -270,7 +309,7 @@ int main(int argc, char** argv) {
 
   fadey_close();
 
-  std::ofstream of("trajectories.txt");
+  std::ofstream of("trajectories.txt", std::ios_base::binary);
   of << "lines: trajectories\n";
   for(auto& t : trajectories) {
     for(int i=0;i<t.size()-1;i++)

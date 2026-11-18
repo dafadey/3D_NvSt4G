@@ -8,7 +8,7 @@
 
 struct opencl
 {
-  opencl();
+  opencl(int dev = -1);
 
   bool buildOCLsources(const std::string&); // ' ' separated list of files
 
