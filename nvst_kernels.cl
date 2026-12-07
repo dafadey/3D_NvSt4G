@@ -146,7 +146,7 @@ void kernel do_dj(int nx, int ny, int nz, real dx_1, real dy_1, real dz_1,
                         - (jy_py * vx_p_2y - jy_my * vx_m_2y) * dy_1  \
                         - (jz_pz * vx_p_2z - jz_mz * vx_m_2z) * dz_1  \
                         - T0 * (pow(n_px, gamma) - pow(n_c, gamma)) * dx_1 \
-                        + (dir == 0 ? (real) F : (real) .0); \
+                        + (dir == 0 ? (real) F * (n_px + n_c) * (real) .5 : (real) .0); \
         if(n_c < (real) .0 || n_px < (real) .0) \
           djx(i, j, k) = (real) .0;
 
@@ -283,6 +283,96 @@ void kernel do_j(int nx, int ny, int nz, real dt,
   }
 }
 
+
+
+void kernel do_j_bc(int nx, int ny, int nz,
+                  global real* jx, global real* jy, global real* jz) {
+
+  //BLOCK : 16*16*16
+  //WF : >=16
+  //WG : 256 ... or whatever
+    
+  const unsigned int tId = get_local_id(0);
+  
+  const unsigned int gId = get_group_id(0);
+  
+  const int nbl_x = get_nbl(nx+1);
+  const int nbl_y = get_nbl(ny+1);
+  const int nbl_z = get_nbl(nz+1);
+  //go over blocks
+  
+  for(unsigned int bl_id0 = 0; bl_id0 < nbl_x * nbl_y * nbl_z; bl_id0 += WG) {
+    unsigned int bl_id = bl_id0 + gId;
+    unsigned int i_bl = bl_id % nbl_x;
+    unsigned int j_bl = (bl_id / nbl_x) % nbl_y;
+    unsigned int k_bl = (bl_id / nbl_x / nbl_y) % nbl_z;
+    
+    if(bl_id >= nbl_x * nbl_y * nbl_z)
+      continue;
+    
+    //go over block cells
+    for(unsigned int loc_addr = 0; loc_addr < BS*BS*BS; loc_addr += WF) {
+      unsigned int loc_i = (loc_addr + tId) & (BS-1);
+      unsigned int loc_j = ((loc_addr + tId) & ((BS-1) << BS_EXP)) >> BS_EXP;
+      unsigned int loc_k = ((loc_addr + tId) & ((BS-1) << (2 * BS_EXP))) >> (2 * BS_EXP);
+
+      unsigned int i = (i_bl << BS_EXP) + loc_i;
+      unsigned int j = (j_bl << BS_EXP) + loc_j;
+      unsigned int k = (k_bl << BS_EXP) + loc_k;
+      if(i >= nx+1 || j >= ny+1 || k >= nz+1)
+        continue;
+
+      unsigned int is = i;
+      unsigned int js = j;
+      unsigned int ks = k;
+
+      if(i==0) is++;
+      if(i==nx) is--;
+      if(j==0) js++;
+      if(j==ny-1) js--;
+      if(k==0) ks++;
+      if(k==nz-1) ks--;
+      bool mod = i!=is || j!=js || k!=ks;
+      
+      if(mod && i<=nx && j<ny && k<nz)
+        jx[i+j*(nx+1)+k*(nx+1)*ny] = jx[is+js*(nx+1)+ks*(nx+1)*ny];
+
+      is = i;
+      js = j;
+      ks = k;
+
+      if(i==0) is++;
+      if(i==nx-1) is--;
+      if(j==0) js++;
+      if(j==ny) js--;
+      if(k==0) ks++;
+      if(k==nz-1) ks--;
+      mod = i!=is || j!=js || k!=ks;
+      
+      if(mod && i<nx && j<=ny && k<nz)
+        jy[i+j*nx+k*nx*(ny+1)] = jy[is+js*nx+ks*nx*(ny+1)];
+
+      is = i;
+      js = j;
+      ks = k;
+
+      if(i==0) is++;
+      if(i==nx-1) is--;
+      if(j==0) js++;
+      if(j==ny-1) js--;
+      if(k==0) ks++;
+      if(k==nz) ks--;
+      mod = i!=is || j!=js || k!=ks;
+      
+      if(mod && i<nx && j<ny && k<=nz)
+//      if(mod && i<nx && j<ny && k<nz)
+        jz[i+j*nx+k*nx*ny] = jz[is+js*nx+ks*nx*ny];
+
+    }
+  }
+}
+
+
 unsigned int get_nbl_WF(int n) {
   return (n >> WF_EXP) + ((n & (WF - 1)) ? 1 : 0);
 }
@@ -304,9 +394,13 @@ void kernel advance_particles(global real* particles, int np,
     unsigned int ix = (x / Lx) * (real) nx;
     unsigned int iy = (y / Ly) * (real) ny;
     unsigned int iz = (z / Lz) * (real) nz;
-    x += jx[ix+iy*(nx+1)+iz*(nx+1)*ny]/n[ix+iy*nx+iz*nx*ny]*dt;
-    y += jy[ix+iy*nx+iz*nx*(ny+1)]/n[ix+iy*nx+iz*nx*ny]*dt;
-    z += jz[ix+iy*nx+iz*nx*ny]/n[ix+iy*nx+iz*nx*ny]*dt;
+    //check ix iy iz
+    if(ix>0 && ix<nx && iy>0 && iy<ny && iz>0 && iz<nz) {
+      //advance particles
+      x += jx[ix+iy*(nx+1)+iz*(nx+1)*ny]/n[ix+iy*nx+iz*nx*ny]*dt;
+      y += jy[ix+iy*nx+iz*nx*(ny+1)]/n[ix+iy*nx+iz*nx*ny]*dt;
+      z += jz[ix+iy*nx+iz*nx*ny]/n[ix+iy*nx+iz*nx*ny]*dt;
+    }
     particles[i] = x;
     particles[i+np] = y;
     particles[i+2*np] = z;

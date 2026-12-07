@@ -29,6 +29,10 @@ bool nvst::init(int dev) {
     std::cerr << "ERROR adding kernel\n";
     return false;
   }
+  if(!ocl->add_kernel("do_j_bc")) {
+    std::cerr << "ERROR adding kernel\n";
+    return false;
+  }
   if(!ocl->add_kernel("advance_particles")) {
     std::cerr << "ERROR adding kernel\n";
     return false;
@@ -94,19 +98,21 @@ void nvst::set_data() {
   ocl_data->h2d(host_particles, particles);
 }
 
-void nvst::get_data() {
-  ocl_data->d2h(n, host_n.data(), host_n.size());
-  ocl_data->d2h(jx, host_jx.data(), host_jx.size());
-  ocl_data->d2h(jy, host_jy.data(), host_jy.size());
-  ocl_data->d2h(jz, host_jz.data(), host_jz.size());
+bool nvst::get_data() {
+  bool ok = true;
+  ok &= ocl_data->d2h(n, host_n.data(), host_n.size());
+  ok &= ocl_data->d2h(jx, host_jx.data(), host_jx.size());
+  ok &= ocl_data->d2h(jy, host_jy.data(), host_jy.size());
+  ok &= ocl_data->d2h(jz, host_jz.data(), host_jz.size());
+  return ok;
 }
 
-void nvst::get_particles() {
-  ocl_data->d2h(particles, host_particles.data(), host_particles.size());
+bool nvst::get_particles() {
+  return ocl_data->d2h(particles, host_particles.data(), host_particles.size());
 }
 
-void nvst::get_partial_sum() {
-  ocl_data->d2h(partial_sum, host_partial_sum.data(), host_partial_sum.size());
+bool nvst::get_partial_sum() {
+  return ocl_data->d2h(partial_sum, host_partial_sum.data(), host_partial_sum.size());
 }
 
 bool nvst::step_n(real dt) {
@@ -174,7 +180,22 @@ bool nvst::step_j(real dt) {
   ocl_data->current_kernel_ptr = step_j_kernel;
   return ocl_data->run(WG, WF);
 }
-                                
+
+bool nvst::step_j_bc() {
+  if(!step_j_bc_kernel) {
+    std::cout << "setting up j BC kernel\n";
+    step_j_bc_kernel = ocl_data->select_kernel("do_j_bc");
+    ocl_data->set_arg<unsigned int>(0, nx);
+    ocl_data->set_arg<unsigned int>(1, ny);
+    ocl_data->set_arg<unsigned int>(2, nz);
+    ocl_data->set_arg<cl::Buffer>(3, jx);
+    ocl_data->set_arg<cl::Buffer>(4, jy);
+    ocl_data->set_arg<cl::Buffer>(5, jz);
+  }
+  ocl_data->current_kernel_ptr = step_j_bc_kernel;
+  return ocl_data->run(WG, WF);
+}
+
 bool nvst::advance_particles(real dt) {
   if(!advance_particles_kernel) {
     std::cout << "setting up advance_particles kernel\n";

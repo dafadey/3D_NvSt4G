@@ -21,20 +21,23 @@ struct nvst {
   cl::Kernel* step_n_kernel{};
   cl::Kernel* step_dj_kernel{};
   cl::Kernel* step_j_kernel{};
+  cl::Kernel* step_j_bc_kernel{};
   cl::Kernel* advance_particles_kernel{};
   cl::Kernel* partial_sum_kernel{};
   
   void set_data();
   
-  void get_data();
-  void get_particles();
-  void get_partial_sum();
+  bool get_data();
+  bool get_particles();
+  bool get_partial_sum();
   
   bool step_n(real dt);
 
   bool step_dj(real dt);
               
   bool step_j(real dt);
+
+  bool step_j_bc();
   
   bool advance_particles(real dt);
 
